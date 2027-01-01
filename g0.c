@@ -12,7 +12,7 @@
 #define RMAR 20
 #define LINEWID 3
 
-#define HBARNUMS 3
+#define HBARNUMS 6
 
 typedef enum {
     NOWT, LINE2R, LINE2L, CURVER, CURVEL, // line rightwards, lineleftwards, curve at right(most), curve at left. First one is nowt, as in nothing. only refers to first
@@ -33,7 +33,7 @@ typedef struct /* d_t, displacement type. this is a parmetrization */
 
 int main (int argc, char *argv[])
 {
-    int i, i2, j;
+    int i;
 
     // we start with the canvas. Set up surface, set bg etc.
     cairo_surface_t *surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, CW, CH);
@@ -68,9 +68,8 @@ int main (int argc, char *argv[])
     dpt[0].cd = 0;
     dpt[0].t = NOWT;
     sprintf(dpt[0].tt, "%s", "NOWT");
-    int mi; // mod i
-    // first row, only x changes
-    float onedd=0; // one d distance, I sometimes call it pixeldistance, number of pixels the timeline traverses.
+    int mi; // mod i, convenience variable.
+
     for(i=1;i<totpoints;i+=2) {
         mi=i%4;
         if(mi==1) {
@@ -106,7 +105,10 @@ int main (int argc, char *argv[])
             }
         }
     }
-    for(i=0;i<totpoints;i++)
+    // for(i=0;i<totpoints;i++)
+    //     printf("pt%i:%2.4f,%2.4f,%s,cd=%2.4f\n", i, dpt[i].p.x, dpt[i].p.y, dpt[i].tt, dpt[i].cd); 
+    //  reverse: is it easy? well perhaps, but the distance has to be done in another way.
+    for(i=totpoints-1;i>=0;--i)
         printf("pt%i:%2.4f,%2.4f,%s,cd=%2.4f\n", i, dpt[i].p.x, dpt[i].p.y, dpt[i].tt, dpt[i].cd); 
 
     // we use background ligh and darks grey arrows to emphasise direction of our grill.

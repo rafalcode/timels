@@ -17,11 +17,15 @@ timelines, one time interval is often interesting, but for looking within one ti
 # watch for print friendliness!
 Simple black and white is alredy something. No colours thanks.
 
-# grid2v.c
+# first attempt grid2v.c
 this taken cfrom cairobegs, A useful building block.
 Note the struct d_t with the 1D distance paramerization
 the positions of the points right to left will have the position index decrease.
 So, with an even number of horibars, the final position will be hbarnums*2-2!
+
+## positional styling
+Straight segments have a point type, which is the end point of the line_to() operation. And the start point? Well it's
+the end point of the previous point. When it comes to curves, these are different.
 
 # grid2vs.c
 includes the section ing, i./e. dividing into ltype.

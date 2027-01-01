@@ -4,7 +4,7 @@ SPECLIBS=-lcairo -lm
 CJPGLIBS=-lm -lcairo -lcairo_jpg -ljpeg # cairp +jpg libs
 SPECINC=-I/home/nutria/mylocal/include
 SPECINC2=-I/usr/include/cairo
-EXECUTABLES=grid2v grid2vs grid2vp gribb
+EXECUTABLES=grid2v grid2vs grid2vp gribb g0
 
 # just two vertical bars 
 # actually this is pretty good:

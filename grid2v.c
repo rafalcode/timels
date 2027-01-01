@@ -10,9 +10,9 @@
 #define BMAR 20
 #define LMAR 20
 #define RMAR 20
-#define LINEWID 4
+#define LINEWID 3
 
-#define HBARNUMS 12
+#define HBARNUMS 4
 
 typedef struct /* pos_t */
 {
@@ -96,6 +96,9 @@ int main (int argc, char *argv[])
             lb[i*2+j].x= lb[i*2+j-1].x + dwr2;
             lb[i*2+j].y= lb[i*2+j-1].y;
         }
+
+    for(i=0;i<totpoints;i++)
+        printf("pt%i:%2.4f,%2.4f\n", i, lb[i].x, lb[i].y); 
 
     // we use background ligh and darks grey arrows to emphasise direction of our grill.
     setbkarrows(cr, lb, HBARNUMS, hbo4);

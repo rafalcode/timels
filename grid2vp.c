@@ -27,6 +27,7 @@ typedef struct /* d_t, dsplacement type. this is a parmetrization */
     double d; // displacment aka distance
     pos_t p;
     ltype t;
+    char tt[7];
 } d_t;
 
 void setbkarrows(cairo_t *cr, d_t *pt, int hbarnums, double hbo4)
@@ -102,7 +103,7 @@ int main (int argc, char *argv[])
 		exit(EXIT_FAILURE);
 	}
     int hbarnums=atoi(argv[1]);
-    int myp=atoi(argv[2]);
+    float myp=atof(argv[2]);
     int i, j;
 
     // we start with the canvas. Set up surface, set bg etc.
@@ -128,7 +129,7 @@ int main (int argc, char *argv[])
     double radi=hbarsz/2.;
     double hbo4=hbarsz/4.; // hbarsz over 4.
     double dwr2=dw-radi*2;
-    double tglen=hbarnums*dwr2 + M_PI*radi*(hbarnums-1); // total grill length: pi*radi is a semicircles circum, and in total there's one less than horizontal bars
+    double tglen=hbarnums*dwr2 + M_PI*radi*(hbarnums-1); // total grill length in pixels: pi*radi is a semicircles circum, and in total there's one less than horizontal bars
     printf("tglen(px)=%2.6f\n", tglen); 
 
     d_t *pt=calloc(hbarnums*2, sizeof(d_t)); /* ori: origin, lb, last bar, */
@@ -136,17 +137,19 @@ int main (int argc, char *argv[])
     // first point, top left
     pt[0].p.x= dtl.x + radi;
     pt[0].p.y = dtl.y + 3*hbo4;
+    pt[0].t = NOWT;
+    sprintf(pt[0].tt, "%s", "NOWT");
     // first row, only x changes
     for(i=1;i<2;i++) {
          pt[i].p.x= pt[i-1].p.x + dwr2;
          pt[i].p.y= pt[i-1].p.y;
     }
-    // first column
+    // lefthand column (evens)
     for(i=1;i<hbarnums;i++) {
         pt[i*2].p.x= pt[(i-1)*2].p.x;
         pt[i*2].p.y= pt[(i-1)*2].p.y + hbarsz;
     }
-    // the rest
+    // righthand columns (unevens)
     for(i=1;i<hbarnums;i++)
         for(j=1;j<2;j++) {
             pt[i*2+j].p.x= pt[i*2+j-1].p.x + dwr2;
@@ -158,19 +161,25 @@ int main (int argc, char *argv[])
         i4=(i-1)%4;
         if(i4==0) {
             pt[i].t=LINE2R;
+            sprintf(pt[i].tt, "%s", "LINE2R");
             pt[i].d=pt[i-1].d + dwr2*OURMAX/tglen;
         } else if(i4==1) {
             pt[i].t=CURVER;
+            sprintf(pt[i].tt, "%s", "CURVER");
             pt[i].d=pt[i-1].d + M_PI*radi*OURMAX/tglen;
         } else if(i4==2) {
             pt[i].t=LINE2L;
+            sprintf(pt[i].tt, "%s", "LINE2L");
             pt[i].d=pt[i-1].d + dwr2*OURMAX/tglen;
         } else if(i4==3) {
             pt[i].t=CURVEL;
+            sprintf(pt[i].tt, "%s", "CURVEL");
             pt[i].d=pt[i-1].d + M_PI*radi*OURMAX/tglen;
         }
-        printf("(%2.4f,%i)@ (%2.4f,%2.4f)\n", pt[i].d, pt[i].t, pt[i].p.x, pt[i].p.y);
     }
+    printf("Sections in terms of pixels:\n"); 
+    for(i=0;i<hbarnums*2;i++)
+        printf("%i: (%2.4f,%s)@ (%2.4f,%2.4f)\n", i, pt[i].d, pt[i].tt, pt[i].p.x, pt[i].p.y);
 
     // we use background ligh and darks grey arrows to emphasise direction of our grill.
     setbkarrows(cr, pt, hbarnums, hbo4);
@@ -187,12 +196,13 @@ int main (int argc, char *argv[])
         else
             break;
     }
-    int pidx=i;
-    printf("myp (%i) found btwn idx %i (type %i, dist %2.4f) and idx %i (type %i, dist %2.4f)\n", myp, pidx-1, pt[pidx-1].t, pt[pidx-1].d, pidx, pt[pidx].t, pt[pidx].d);
+    int pidx=i; // however, we'll operate on pidx-1 most of the time.
+    printf("myp (%2.4f) found btwn idx %i (type %i, dist %2.4f) and idx %i (type %i, dist %2.4f)\n", myp, pidx-1, pt[pidx-1].t, pt[pidx-1].d, pidx, pt[pidx].t, pt[pidx].d);
     // we're depnding oon final value of i
     // fracd; // is calculated in terms of distance, but must be converted to pixel distance via .x and .y
     pos_t mpt, mpt2; // the poistion of the point pixelwise.
     double fracd=((double)myp - pt[pidx-1].d) / (pt[pidx].d - pt[pidx-1].d); // fraction of distance, this can then be multiplid by pixel distance btwn nearest points
+    double calcrads, calcdegs;
     printf("fracd=%2.6f\n", fracd); 
     cairo_set_source_rgba(cr, 0.65, 0.8, 0.45, 1);
     switch(pt[pidx].t) {
@@ -211,25 +221,35 @@ int main (int argc, char *argv[])
             cairo_stroke(cr);
             break;
         case CURVER:
-            printf("CurveR angle in rads=%2.6f in degrees=%2.6f\n", fracd*M_PI, fracd*180);
-            // mpt.x=pt[pidx-1].p.x + radi*sin(fracd*M_PI);
-            // mpt.y=pt[pidx-1].p.y + radi*(1-cos(fracd*M_PI));
-            mpt.x=radi*cos(fracd*M_PI); // yes, this is *good* way because we will first move to notional centre.
-            mpt.y=radi*sin(fracd*M_PI);
-            printf("sin:%2.6f\n", radi*sin(fracd*M_PI));
-            printf("cos:%2.6f\n", radi*cos(fracd*M_PI));
-            mpt2.x=pt[pidx-1].p.x + hbo4*sin(fracd*M_PI);
-            mpt2.y=pt[pidx-1].p.y + hbo4*cos(fracd*M_PI);
+            calcrads=M_PI_2-fracd*M_PI;
+            calcdegs=90-fracd*180;
+            printf("CurveR angle in rads=%2.6f in degrees=%2.6f; Calcrads=%2.6f Calcdegs=%2.6f\n", fracd*M_PI, fracd*180, calcrads, calcdegs);
+            mpt.x=radi*cos(calcrads)/2.; // yes, this is *good* way because we will first move to notional centre.
+            mpt.y=radi*sin(calcrads)/2.;
+            printf("displacement from notional centre: cos %2.6f sin:%2.6f\n", mpt.x, mpt.y);
+            // mpt2.x=pt[pidx-1].p.x + hbo4*sin(calcrads);
+            // mpt2.y=pt[pidx-1].p.y + hbo4*cos(calcrads);
             cairo_move_to(cr, pt[pidx-1].p.x, pt[pidx-1].p.y+radi); // notional centre
-            cairo_rel_line_to(cr, mpt.x, mpt.y);
+            cairo_rel_move_to(cr, .5*radi*cos(calcrads), -.5*radi*sin(calcrads)); // a bit of a hack, I have trouble visualising otherwise
+            cairo_rel_line_to(cr, .5*radi*cos(calcrads), -.5*radi*sin(calcrads));
             cairo_stroke(cr);
             break;
         case CURVEL:
-            printf("CurveL angle in rads=%2.6f in degrees=%2.6f\n", fracd*M_PI, fracd*180);
-            mpt.x=pt[pidx].p.x - radi*sin(fracd*M_PI); // yes, know, tricky, p-1 is on the other side.
-            mpt.y=pt[pidx-1].p.y + radi*(1-cos(fracd*M_PI));
-            cairo_move_to(cr, mpt.x, mpt.y);
-            cairo_line_to(cr, mpt2.x, mpt2.y);
+            // printf("CurveL angle in rads=%2.6f in degrees=%2.6f\n", fracd*M_PI, fracd*180);
+            // mpt.x=pt[pidx].p.x - radi*sin(fracd*M_PI); // yes, know, tricky, p-1 is on the other side.
+            // mpt.y=pt[pidx-1].p.y + radi*(1-cos(fracd*M_PI));
+            // cairo_move_to(cr, mpt.x, mpt.y);
+            // cairo_line_to(cr, mpt2.x, mpt2.y);
+            // cairo_stroke(cr);
+            calcrads=M_PI_2-fracd*M_PI;
+            calcdegs=90-fracd*180;
+            printf("CurveL angle in rads=%2.6f in degrees=%2.6f; Calcrads=%2.6f Calcdegs=%2.6f\n", fracd*M_PI, fracd*180, calcrads, calcdegs);
+            mpt.x=radi*cos(calcrads)/2.; // yes, this is *good* way because we will first move to notional centre.
+            mpt.y=radi*sin(calcrads)/2.;
+            printf("displacement from notional centre: cos %2.6f sin:%2.6f\n", mpt.x, mpt.y);
+            cairo_move_to(cr, pt[pidx-1].p.x, pt[pidx-1].p.y+radi); // notional centre
+            cairo_rel_move_to(cr, -.5*radi*cos(calcrads), -.5*radi*sin(calcrads)); // a bit of a hack, I have trouble visualising otherwise
+            cairo_rel_line_to(cr, -5*radi*cos(calcrads), -.5*radi*sin(calcrads));
             cairo_stroke(cr);
             break;
         default:
