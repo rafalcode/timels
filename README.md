@@ -53,6 +53,7 @@ with # are skipped. wrap0.txt is a made-up sample.
     1969 1969 Moon landing
 
 - Times are plain numbers. Dates such as 2024-03-01 are not understood, so use decimals for part of a year, e.g. 1989.85
-- The same start and end gives a single moment, drawn as one upright.
+- The same start and end gives a single moment, drawn as one upright. If it is stacked higher up, a dotted line runs down
+  to its place on the time line.
 - Intervals that overlap, or whose names would collide, are stacked at different heights. The picture gets taller if need be.
 - An interval that carries on to the next row has its name repeated there, in brackets.

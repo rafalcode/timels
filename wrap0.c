@@ -3,6 +3,7 @@
  * The file has one interval per line: start end name. Times are plain numbers, the name may have spaces.
  * Blank lines and lines starting with # are skipped. See wrap0.txt
  * Intervals that overlap are stacked, each at its own level above the line.
+ * A single moment that ends up on a higher level gets a dotted line down to the time line.
  * An interval that carries on to the next row gets its name repeated there, in brackets. */
 #include <cairo/cairo.h>
 #include <ctype.h>
@@ -215,6 +216,36 @@ void setfont(cairo_t *cr)
     cairo_set_font_size (cr, FONTSZ);
 }
 
+// dotted line from a raised single moment down to the time line. To be drawn before any of the intervals, so it
+// passes behind them.
+void drawstem(cairo_t *cr, grid_t *g, ev_t *ev)
+{
+    double dash[]={2, 2};
+    pos_t p=t2pos(g, ev->s);
+    if((ev->e>ev->s) || (ev->lev==0))
+        return;
+    cairo_save(cr);
+    cairo_set_line_width(cr, 1);
+    cairo_set_dash(cr, dash, 2, 0);
+    cairo_move_to(cr, p.x, p.y - ev->lev*LEVH);
+    cairo_line_to(cr, p.x, p.y);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
+
+// text on a white patch, so that a dotted line behind it doesn't run through the letters
+void showlabel(cairo_t *cr, double x, double y, char *s)
+{
+    cairo_text_extents_t te;
+    cairo_text_extents(cr, s, &te);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_rectangle(cr, x+te.x_bearing-1, y+te.y_bearing, te.width+2, te.height);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_move_to(cr, x, y);
+    cairo_show_text(cr, s);
+}
+
 // an interval that straddles a break is drawn in pieces, one per row. Only its true ends get an upright.
 void drawev(cairo_t *cr, grid_t *g, ev_t *ev)
 {
@@ -238,13 +269,11 @@ void drawev(cairo_t *cr, grid_t *g, ev_t *ev)
             cairo_move_to(cr, xa, y-BARWID);
             cairo_line_to(cr, xa, y+BARWID);
             cairo_stroke(cr);
-            cairo_move_to(cr, g->x0 + (ev->ls - r)*g->w, y-BARWID-4);
-            cairo_show_text(cr, ev->name);
+            showlabel(cr, g->x0 + (ev->ls - r)*g->w, y-BARWID-4, ev->name);
         } else if(ev->name[0]) { // carried on from the row above
-            cairo_move_to(cr, xa, y-BARWID-4);
-            cairo_show_text(cr, "(");
-            cairo_show_text(cr, ev->name);
-            cairo_show_text(cr, ")");
+            char s2[strlen(ev->name)+3];
+            sprintf(s2, "(%s)", ev->name);
+            showlabel(cr, xa, y-BARWID-4, s2);
         }
         if(fabs(b-e)<EPS) {
             cairo_move_to(cr, xb, y-BARWID);
@@ -383,6 +412,8 @@ int main (int argc, char *argv[])
 
     drawrows(cr, &g);
     drawticks(cr, &g);
+    for(i=0;i<nev;i++)
+        drawstem(cr, &g, ev+i);
     for(i=0;i<nev;i++)
         drawev(cr, &g, ev+i);
 
