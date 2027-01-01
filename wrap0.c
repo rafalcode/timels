@@ -2,7 +2,8 @@
  * usage: ./wrap0 file [time per row], output is wrap0.png. Black on white, for printing.
  * The file has one interval per line: start end name. Times are plain numbers, the name may have spaces.
  * Blank lines and lines starting with # are skipped. See wrap0.txt
- * Intervals that overlap are stacked, each at its own level above the line. */
+ * Intervals that overlap are stacked, each at its own level above the line.
+ * An interval that carries on to the next row gets its name repeated there, in brackets. */
 #include <cairo/cairo.h>
 #include <ctype.h>
 #include <math.h>
@@ -23,6 +24,7 @@
 #define LEVH 32 // height of one level: a bar and its label
 #define BELOW 24 // room under the line for tick labels
 #define LABGAP 6 // least space between two labels on the same level
+#define ROWGAP 24 // least white space between one row and the next
 
 #define HBARNUMS 6 // most rows we go for when choosing the time per row ourselves
 #define MAXROWS 10 // any more and the labels collide
@@ -48,7 +50,9 @@ typedef struct /* ev_t, an interval */
     double s, e; // start and end
     char *name;
     int lev; // level it is drawn at, 0 is nearest the line
-    double ls, le; // start and end of its label, in rows from the top
+    int r0, r1; // first and last row it is on
+    double ls; // start of its label, in rows from the top
+    double lw, clw; // width of its label, and of the bracketed one on later rows, in rows
 } ev_t;
 
 // which row is time t on? A time exactly on a break belongs to the start of the next row, except for the very last.
@@ -151,29 +155,48 @@ int cmpev(const void *a, const void *b)
     return (p->e>q->e)? -1 : (p->e<q->e);
 }
 
+// where is the label on row r, in rows from the top? Returns 0 if there isn't one.
+int label(ev_t *ev, int r, double *a, double *b)
+{
+    if((ev->name[0]=='\0') || (r<ev->r0) || (r>ev->r1))
+        return 0;
+    *a=(r==ev->r0)? ev->ls : r;
+    *b=*a + ((r==ev->r0)? ev->lw : ev->clw);
+    return 1;
+}
+
 // would these two get in each other's way on the same level? Bars only touching is fine.
 int clash(grid_t *g, ev_t *p, ev_t *q)
 {
-    double eps=EPS*g->rowt;
+    int r;
+    double eps=EPS*g->rowt, pa, pb, qa, qb;
     if((p->s+eps<q->e) && (q->s+eps<p->e))
         return 1;
-    return (p->ls<q->le) && (q->ls<p->le); // labels
+    for(r=0;r<g->n;r++)
+        if(label(p, r, &pa, &pb) && label(q, r, &qa, &qb) && (pa<qb) && (qa<pb))
+            return 1;
+    return 0;
 }
 
 // give each interval the lowest level that's free, returns the number of levels. Sorts ev.
 int setlevs(cairo_t *cr, grid_t *g, ev_t *ev, int nev)
 {
     int i, j, nlev=1;
-    double s;
-    cairo_text_extents_t te;
+    double s, e;
+    cairo_text_extents_t te, tb;
     qsort(ev, nev, sizeof(ev_t), cmpev);
+    cairo_text_extents(cr, "()", &tb);
     for(i=0;i<nev;i++) {
         s=(ev[i].s - g->t0)/g->rowt;
         cairo_text_extents(cr, ev[i].name, &te);
-        ev[i].ls=fmin(s, t2row(g, ev[i].s) + 1 - te.x_advance/g->w); // pulled back if it would run off the row
-        ev[i].le=ev[i].ls;
-        if(ev[i].name[0])
-            ev[i].le+=(te.x_advance+LABGAP)/g->w;
+        ev[i].r0=t2row(g, ev[i].s);
+        ev[i].r1=t2row(g, ev[i].e);
+        e=(ev[i].e - g->t0)/g->rowt;
+        if((ev[i].r1>ev[i].r0) && (e-ev[i].r1<EPS))
+            ev[i].r1--; // ends exactly on the break, nothing to draw on that row
+        ev[i].ls=fmin(s, ev[i].r0 + 1 - te.x_advance/g->w); // pulled back if it would run off the row
+        ev[i].lw=(te.x_advance+LABGAP)/g->w;
+        ev[i].clw=(te.x_advance+tb.x_advance+LABGAP)/g->w;
         ev[i].lev=0;
         for(j=0;j<i;j++)
             if((ev[j].lev==ev[i].lev) && clash(g, ev+i, ev+j)) {
@@ -195,16 +218,14 @@ void setfont(cairo_t *cr)
 // an interval that straddles a break is drawn in pieces, one per row. Only its true ends get an upright.
 void drawev(cairo_t *cr, grid_t *g, ev_t *ev)
 {
-    int r, r0=t2row(g, ev->s), r1=t2row(g, ev->e);
+    int r;
     double a, b, // start and end of the piece, in rows from the top
           s=(ev->s - g->t0)/g->rowt, e=(ev->e - g->t0)/g->rowt;
     double xa, xb, y;
 
-    for(r=r0;r<=r1;r++) {
+    for(r=ev->r0;r<=ev->r1;r++) {
         a=fmax(s, r);
         b=fmin(e, r+1);
-        if((b-a<EPS) && (r!=r0))
-            continue; // ends exactly on the break, nothing to draw on this row
         xa=g->x0 + (a - r)*g->w;
         xb=g->x0 + (b - r)*g->w;
         y=g->y0 + r*g->h - BARWID - ev->lev*LEVH;
@@ -213,12 +234,17 @@ void drawev(cairo_t *cr, grid_t *g, ev_t *ev)
         cairo_fill(cr);
         cairo_set_source_rgb(cr, 0, 0, 0);
         cairo_set_line_width(cr, LINEWID);
-        if(r==r0) {
+        if(r==ev->r0) {
             cairo_move_to(cr, xa, y-BARWID);
             cairo_line_to(cr, xa, y+BARWID);
             cairo_stroke(cr);
             cairo_move_to(cr, g->x0 + (ev->ls - r)*g->w, y-BARWID-4);
             cairo_show_text(cr, ev->name);
+        } else if(ev->name[0]) { // carried on from the row above
+            cairo_move_to(cr, xa, y-BARWID-4);
+            cairo_show_text(cr, "(");
+            cairo_show_text(cr, ev->name);
+            cairo_show_text(cr, ")");
         }
         if(fabs(b-e)<EPS) {
             cairo_move_to(cr, xb, y-BARWID);
@@ -341,8 +367,8 @@ int main (int argc, char *argv[])
     cairo_destroy (dcr);
     cairo_surface_destroy (dsurf);
 
-    double need=nlev*LEVH + BELOW; // least height for a row
-    int ch=fmax(CH, TMAR + BMAR + g.n*need);
+    double need=nlev*LEVH + BELOW; // height of what is drawn for one row
+    int ch=fmax(CH, TMAR + BMAR + g.n*(need+ROWGAP));
     g.h=(double)(ch-TMAR-BMAR)/g.n;
     g.y0=TMAR + nlev*LEVH + (g.h-need)/2; // spare room is shared above and below
 
