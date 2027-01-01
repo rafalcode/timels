@@ -35,3 +35,24 @@ percetnage, includes normalising by percentage. Th is in fact very easy,
 you divded the displacemnt by the total length (which is in unit of pixels rtraversed)
 and multiply that by 100. Then you have a distance which is 1 to 100.
 
+
+# wrap0.c
+Wrapped rows, all running left to right, like text. The earlier programs fold the line back on itself, so the eye has to
+go right to left on every second row. Here a small > at the end of a row and at the start of the next shows that the line continues.
+
+    make wrap0
+    ./wrap0 wrap0.txt       # picks a round time per row, 6 rows at most
+    ./wrap0 wrap0.txt 10    # 10 time units per row, 10 rows at most
+
+Output is wrap0.png, black and grey on white, so it prints well.
+
+The input file has one interval per line: start, end and a name, which may have spaces. Blank lines and lines starting
+with # are skipped. wrap0.txt is a made-up sample.
+
+    1914 1918 WW1
+    1969 1969 Moon landing
+
+- Times are plain numbers. Dates such as 2024-03-01 are not understood, so use decimals for part of a year, e.g. 1989.85
+- The same start and end gives a single moment, drawn as one upright.
+- Intervals that overlap, or whose names would collide, are stacked at different heights. The picture gets taller if need be.
+- An interval that carries on to the next row has its name repeated there, in brackets.
