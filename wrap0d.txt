@@ -1,0 +1,10 @@
+# made-up sample data for wrap0, with dates
+# start end name
+# a date is the very start of that day, so planning lasts through 1 february
+2024-01-08 2024-02-02 planning
+2024-01-29 2024-04-15 building
+2024-03-11 2024-03-11 review
+2024-04-01 2024-05-20 testing
+2024-05-06 2024-06-01 writing the manual
+# same start and end: a single moment
+2024-06-03 2024-06-03 launch

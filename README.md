@@ -43,12 +43,12 @@ go right to left on every second row. Here a small > at the end of a row and at 
     make wrap0
     ./wrap0 wrap0.txt       # picks a round time per row, 6 rows at most
     ./wrap0 wrap0.txt 10    # 10 time units per row, 10 rows at most
-    ./wrap0 mydates.txt 3m  # for files with dates: whole days, months or years per row, e.g. 14d, 3m or 2y
+    ./wrap0 wrap0d.txt 3m   # for files with dates: whole days, months or years per row, e.g. 14d, 3m or 2y
 
 Output is wrap0.png, black and grey on white, so it prints well.
 
 The input file has one interval per line: start, end and a name, which may have spaces. Blank lines and lines starting
-with # are skipped. wrap0.txt is a made-up sample.
+with # are skipped. wrap0.txt and wrap0d.txt are made-up samples, the second one with dates.
 
     1914 1918 WW1
     1969-07-20 1969-07-20 Moon landing
