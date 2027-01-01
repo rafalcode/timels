@@ -1,0 +1,7 @@
+# made-up sample data for wrap0
+# start end name
+3 11 first
+14 23 straddles
+37 44 third
+58 62 short
+70 95 long one
