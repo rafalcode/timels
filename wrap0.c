@@ -1,7 +1,8 @@
 /* wrapped rows: every row runs left to right, like text. Compare g0.c, where the line folds back on itself.
  * usage: ./wrap0 file [time per row], output is wrap0.png. Black on white, for printing.
  * The file has one interval per line: start end name. Times are plain numbers, the name may have spaces.
- * Blank lines and lines starting with # are skipped. See wrap0.txt */
+ * Blank lines and lines starting with # are skipped. See wrap0.txt
+ * Intervals that overlap are stacked, each at its own level above the line. */
 #include <cairo/cairo.h>
 #include <ctype.h>
 #include <math.h>
@@ -10,7 +11,7 @@
 #include <string.h>
 
 #define CW 800 // canvas width
-#define CH 600 // canvas height
+#define CH 600 // canvas height, at least. It grows if the stacking needs it
 #define TMAR 20
 #define BMAR 20
 #define LMAR 30
@@ -19,6 +20,9 @@
 #define BARWID 8 // thickness of an interval
 #define CHEV 5 // size of the continuation mark
 #define FONTSZ 12
+#define LEVH 32 // height of one level: a bar and its label
+#define BELOW 24 // room under the line for tick labels
+#define LABGAP 6 // least space between two labels on the same level
 
 #define HBARNUMS 6 // most rows we go for when choosing the time per row ourselves
 #define MAXROWS 10 // any more and the labels collide
@@ -43,6 +47,8 @@ typedef struct /* ev_t, an interval */
 {
     double s, e; // start and end
     char *name;
+    int lev; // level it is drawn at, 0 is nearest the line
+    double ls, le; // start and end of its label, in rows from the top
 } ev_t;
 
 // which row is time t on? A time exactly on a break belongs to the start of the next row, except for the very last.
@@ -136,14 +142,63 @@ void drawticks(cairo_t *cr, grid_t *g)
     }
 }
 
+// by start, and the longest first if they start together, so that it gets the lower level.
+int cmpev(const void *a, const void *b)
+{
+    const ev_t *p=a, *q=b;
+    if(p->s!=q->s)
+        return (p->s<q->s)? -1 : 1;
+    return (p->e>q->e)? -1 : (p->e<q->e);
+}
+
+// would these two get in each other's way on the same level? Bars only touching is fine.
+int clash(grid_t *g, ev_t *p, ev_t *q)
+{
+    double eps=EPS*g->rowt;
+    if((p->s+eps<q->e) && (q->s+eps<p->e))
+        return 1;
+    return (p->ls<q->le) && (q->ls<p->le); // labels
+}
+
+// give each interval the lowest level that's free, returns the number of levels. Sorts ev.
+int setlevs(cairo_t *cr, grid_t *g, ev_t *ev, int nev)
+{
+    int i, j, nlev=1;
+    double s;
+    cairo_text_extents_t te;
+    qsort(ev, nev, sizeof(ev_t), cmpev);
+    for(i=0;i<nev;i++) {
+        s=(ev[i].s - g->t0)/g->rowt;
+        cairo_text_extents(cr, ev[i].name, &te);
+        ev[i].ls=fmin(s, t2row(g, ev[i].s) + 1 - te.x_advance/g->w); // pulled back if it would run off the row
+        ev[i].le=ev[i].ls;
+        if(ev[i].name[0])
+            ev[i].le+=(te.x_advance+LABGAP)/g->w;
+        ev[i].lev=0;
+        for(j=0;j<i;j++)
+            if((ev[j].lev==ev[i].lev) && clash(g, ev+i, ev+j)) {
+                ev[i].lev++;
+                j=-1; // start over, for the next level
+            }
+        if(ev[i].lev>=nlev)
+            nlev=ev[i].lev+1;
+    }
+    return nlev;
+}
+
+void setfont(cairo_t *cr)
+{
+    cairo_select_font_face (cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size (cr, FONTSZ);
+}
+
 // an interval that straddles a break is drawn in pieces, one per row. Only its true ends get an upright.
 void drawev(cairo_t *cr, grid_t *g, ev_t *ev)
 {
     int r, r0=t2row(g, ev->s), r1=t2row(g, ev->e);
     double a, b, // start and end of the piece, in rows from the top
           s=(ev->s - g->t0)/g->rowt, e=(ev->e - g->t0)/g->rowt;
-    double xa, xb, y, lx;
-    cairo_text_extents_t te;
+    double xa, xb, y;
 
     for(r=r0;r<=r1;r++) {
         a=fmax(s, r);
@@ -152,7 +207,7 @@ void drawev(cairo_t *cr, grid_t *g, ev_t *ev)
             continue; // ends exactly on the break, nothing to draw on this row
         xa=g->x0 + (a - r)*g->w;
         xb=g->x0 + (b - r)*g->w;
-        y=g->y0 + r*g->h - BARWID;
+        y=g->y0 + r*g->h - BARWID - ev->lev*LEVH;
         cairo_set_source_rgb(cr, 0.6, 0.6, 0.6);
         cairo_rectangle(cr, xa, y-BARWID/2., xb-xa, BARWID);
         cairo_fill(cr);
@@ -162,10 +217,7 @@ void drawev(cairo_t *cr, grid_t *g, ev_t *ev)
             cairo_move_to(cr, xa, y-BARWID);
             cairo_line_to(cr, xa, y+BARWID);
             cairo_stroke(cr);
-            // label, pulled back if it would run off the row
-            cairo_text_extents(cr, ev->name, &te);
-            lx=fmin(xa, g->x0 + g->w - te.x_advance);
-            cairo_move_to(cr, lx, y-BARWID-4);
+            cairo_move_to(cr, g->x0 + (ev->ls - r)*g->w, y-BARWID-4);
             cairo_show_text(cr, ev->name);
         }
         if(fabs(b-e)<EPS) {
@@ -240,7 +292,7 @@ ev_t *readevs(char *fname, int *nev)
 
 int main (int argc, char *argv[])
 {
-    int i, j, nev, lead;
+    int i, nev, nlev, lead;
     double rowt=0, t0, nrows;
     char *s;
     if((argc<2) || (argc>3)) {
@@ -274,29 +326,34 @@ int main (int argc, char *argv[])
             rowt=roundup(rowt*1.5, &lead);
     }
 
-    // they're all drawn at the same height, so say so if any will hide another
-    for(i=0;i<nev;i++)
-        for(j=i+1;j<nev;j++)
-            if((ev[i].s<ev[j].e) && (ev[j].s<ev[i].e))
-                printf("Note: \"%s\" and \"%s\" overlap, and are drawn over each other\n", ev[i].name, ev[j].name);
-
-    cairo_surface_t *surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, CW, CH);
-    cairo_t *cr = cairo_create (surface);
-    cairo_set_source_rgb (cr, 1, 1, 1);
-    cairo_paint (cr);
-    cairo_set_source_rgb (cr, 0, 0, 0);
-    cairo_select_font_face (cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size (cr, FONTSZ);
-
     grid_t g;
     g.n=nrows;
     g.t0=t0;
     g.rowt=rowt;
-    g.h=(double)(CH-TMAR-BMAR)/g.n;
     g.w=CW-LMAR-RMAR;
     g.x0=LMAR;
-    g.y0=TMAR + g.h*0.6; // leaves room for interval labels above and tick labels below
-    printf("%i intervals, %i rows of %.10g each, from %.10g to %.10g\n", nev, g.n, rowt, t0, t0+g.n*rowt);
+
+    // the canvas height depends on the levels, which depend on label widths, so measure on a dummy canvas first.
+    cairo_surface_t *dsurf = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 1, 1);
+    cairo_t *dcr = cairo_create (dsurf);
+    setfont(dcr);
+    nlev=setlevs(dcr, &g, ev, nev);
+    cairo_destroy (dcr);
+    cairo_surface_destroy (dsurf);
+
+    double need=nlev*LEVH + BELOW; // least height for a row
+    int ch=fmax(CH, TMAR + BMAR + g.n*need);
+    g.h=(double)(ch-TMAR-BMAR)/g.n;
+    g.y0=TMAR + nlev*LEVH + (g.h-need)/2; // spare room is shared above and below
+
+    cairo_surface_t *surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, CW, ch);
+    cairo_t *cr = cairo_create (surface);
+    cairo_set_source_rgb (cr, 1, 1, 1);
+    cairo_paint (cr);
+    cairo_set_source_rgb (cr, 0, 0, 0);
+    setfont(cr);
+
+    printf("%i intervals, %i rows of %.10g each, from %.10g to %.10g, %i level%s\n", nev, g.n, rowt, t0, t0+g.n*rowt, nlev, (nlev==1)? "" : "s");
 
     drawrows(cr, &g);
     drawticks(cr, &g);
