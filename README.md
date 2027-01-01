@@ -43,6 +43,7 @@ go right to left on every second row. Here a small > at the end of a row and at 
     make wrap0
     ./wrap0 wrap0.txt       # picks a round time per row, 6 rows at most
     ./wrap0 wrap0.txt 10    # 10 time units per row, 10 rows at most
+    ./wrap0 mydates.txt 3m  # for files with dates: whole days, months or years per row, e.g. 14d, 3m or 2y
 
 Output is wrap0.png, black and grey on white, so it prints well.
 
@@ -50,9 +51,11 @@ The input file has one interval per line: start, end and a name, which may have 
 with # are skipped. wrap0.txt is a made-up sample.
 
     1914 1918 WW1
-    1969 1969 Moon landing
+    1969-07-20 1969-07-20 Moon landing
 
-- Times are plain numbers. Dates such as 2024-03-01 are not understood, so use decimals for part of a year, e.g. 1989.85
+- Times are plain numbers, or dates written as 2024-03-01. If there are any dates in the file, plain numbers in it are
+  years, and so is a plain time per row.
+- A date means the very start of that day. So for something that lasts through 31 March, give 1 April as the end.
 - The same start and end gives a single moment, drawn as one upright. If it is stacked higher up, a dotted line runs down
   to its place on the time line.
 - Intervals that overlap, or whose names would collide, are stacked at different heights. The picture gets taller if need be.

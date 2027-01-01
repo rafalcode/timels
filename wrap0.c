@@ -1,6 +1,8 @@
 /* wrapped rows: every row runs left to right, like text. Compare g0.c, where the line folds back on itself.
  * usage: ./wrap0 file [time per row], output is wrap0.png. Black on white, for printing.
- * The file has one interval per line: start end name. Times are plain numbers, the name may have spaces.
+ * The file has one interval per line: start end name. The name may have spaces.
+ * Times are plain numbers, or dates such as 2024-03-01, meaning the very start of that day. In a file that has dates,
+ * plain numbers are years, and the time per row is in whole days, months or years: 14d, 3m or 2y.
  * Blank lines and lines starting with # are skipped. See wrap0.txt
  * Intervals that overlap are stacked, each at its own level above the line.
  * A single moment that ends up on a higher level gets a dotted line down to the time line.
@@ -29,12 +31,17 @@
 
 #define HBARNUMS 6 // most rows we go for when choosing the time per row ourselves
 #define MAXROWS 10 // any more and the labels collide
+#define MAXYEAR 100000 // only for files with dates
 #define EPS 1e-9 // guards against rounding, in rows
 
 typedef struct /* pos_t */
 {
     double x, y;
 } pos_t;
+
+typedef enum {
+    NUMBER, DAY, MONTH, YEAR, // what time is counted in. First one is for files without dates
+} unit_t;
 
 typedef struct /* grid_t, all that's needed to turn a time into a position */
 {
@@ -44,11 +51,14 @@ typedef struct /* grid_t, all that's needed to turn a time into a position */
     double h; // distance between rows
     double t0; // time at start of first row
     double rowt; // time covered by one row
+    unit_t u; // unit of t0, rowt and of all the intervals
 } grid_t;
 
 typedef struct /* ev_t, an interval */
 {
     double s, e; // start and end
+    int sd, ed; // were they given as dates?
+    int lnum; // line in the file, for complaints
     char *name;
     int lev; // level it is drawn at, 0 is nearest the line
     int r0, r1; // first and last row it is on
@@ -80,11 +90,87 @@ double roundup(double v, int *lead)
     return *lead*p;
 }
 
-// start the first row on a multiple of rowt, and see how many rows are needed to reach tmax.
-double fitrows(double tmin, double tmax, double rowt, double *t0)
+// start the first row on a multiple of align, and see how many rows are needed to reach tmax.
+double fitrows(double tmin, double tmax, double rowt, double align, double *t0)
 {
-    *t0=floor(tmin/rowt + EPS)*rowt;
+    *t0=floor(tmin/align + EPS)*align;
     return fmax(1, ceil((tmax - *t0)/rowt - EPS));
+}
+
+/* Calendar. Dates are first turned into a day number, which is then turned into the unit that suits the rows.
+ * Months and years aren't all equally long, but counted in their own unit they are, so rows of whole months line up. */
+
+// day number of a date, multiples of 7 are mondays. Years are taken to start in march, so the leap day comes last.
+long long date2day(long long y, int m, int d)
+{
+    long long era, yoe, doy;
+    y-=(m<=2);
+    era=((y>=0)? y : y-399)/400;
+    yoe=y-era*400;
+    doy=(153*(m+((m>2)? -3 : 9))+2)/5 + d-1;
+    return era*146097 + yoe*365 + yoe/4 - yoe/100 + doy - 719468 + 3;
+}
+
+void day2date(long long n, long long *y, int *m, int *d) // and the reverse
+{
+    long long era, doe, yoe, doy, mp;
+    n+=719468-3;
+    era=((n>=0)? n : n-146096)/146097;
+    doe=n-era*146097;
+    yoe=(doe - doe/1460 + doe/36524 - doe/146096)/365;
+    doy=doe - (365*yoe + yoe/4 - yoe/100);
+    mp=(5*doy+2)/153;
+    *d=doy - (153*mp+2)/5 + 1;
+    *m=mp + ((mp<10)? 3 : -9);
+    *y=yoe + era*400 + (*m<=2);
+}
+
+// first day of month number k, counting from january of the year 0
+long long month2day(long long k)
+{
+    long long y=(k>=0)? k/12 : -((11-k)/12);
+    return date2day(y, k-y*12+1, 1);
+}
+
+double year2day(double v) // 2024.5 is halfway 2024
+{
+    double y=floor(v);
+    long long a=date2day(y, 1, 1);
+    return a + (v-y)*(date2day(y+1, 1, 1)-a);
+}
+
+double day2unit(double t, unit_t u)
+{
+    long long y, a, n=floor(t);
+    int m, d;
+    if((u!=MONTH) && (u!=YEAR))
+        return t;
+    day2date(n, &y, &m, &d);
+    if(u==MONTH) {
+        a=date2day(y, m, 1);
+        return y*12+m-1 + (t-a)/(month2day(y*12+m)-a);
+    }
+    a=date2day(y, 1, 1);
+    return y + (t-a)/(date2day(y+1, 1, 1)-a);
+}
+
+// only for whole units, which is where rows start and end
+long long unit2day(double t, unit_t u)
+{
+    return (u==YEAR)? date2day(t, 1, 1) : (u==MONTH)? month2day(t) : (long long)t;
+}
+
+// write out a time where a row starts or ends
+void timestr(double t, unit_t u, char *s, size_t len)
+{
+    long long y;
+    int m, d;
+    if(u==NUMBER) {
+        snprintf(s, len, "%.10g", t);
+        return;
+    }
+    day2date(unit2day(t, u), &y, &m, &d);
+    snprintf(s, len, "%04lli-%02i-%02i", y, m, d);
 }
 
 // time to position: the row is the whole part, x is the remainder. No arcs.
@@ -122,6 +208,60 @@ void drawrows(cairo_t *cr, grid_t *g)
     }
 }
 
+void drawtick(cairo_t *cr, grid_t *g, double t, char *s) // s is NULL for a small one
+{
+    pos_t p=t2pos(g, t);
+    double x;
+    cairo_text_extents_t te;
+    cairo_move_to(cr, p.x, p.y);
+    cairo_line_to(cr, p.x, p.y + (s? 8 : 4));
+    cairo_stroke(cr);
+    if(s) {
+        cairo_text_extents(cr, s, &te);
+        x=p.x - te.width/2. - te.x_bearing;
+        x=fmax(2, fmin(x, CW-2-te.x_advance)); // whole dates are wide, keep them on the canvas
+        cairo_move_to(cr, x, p.y + 10 + FONTSZ);
+        cairo_show_text(cr, s);
+    }
+}
+
+// ticks at the start of days or months. Goes through all the days and sees which ones deserve a tick.
+void drawcalticks(cairo_t *cr, grid_t *g)
+{
+    long long n, n0=unit2day(g->t0, g->u), n1=unit2day(g->t0 + g->n*g->rowt, g->u), y, k;
+    int m, d, tick, lab, step;
+    char s[48];
+    double months=(g->u==YEAR)? g->rowt*12 : g->rowt;
+    if(g->u==DAY)
+        for(step=(g->rowt>7)? 7 : 1; g->rowt/step>7; step*=2); // days between labels
+    else
+        for(step=(months>7)? 3 : 1; months/step>7; step*=2); // months between labels
+    cairo_set_line_width(cr, 1);
+    for(n=n0;n<=n1;n++) {
+        day2date(n, &y, &m, &d);
+        k=y*12+m-1;
+        if(g->u==DAY) {
+            lab=((n-n0)%step==0);
+            tick=(step<28) || ((n-n0)%7==0);
+        } else if(months<=3) {
+            lab=(d==1) || (d==15) || ((months==1) && ((d==8) || (d==22)));
+            tick=1;
+        } else {
+            lab=(d==1) && (k%step==0);
+            tick=(d==1) && ((months<=24) || (k%3==0));
+        }
+        if(!lab && !tick)
+            continue;
+        if((g->u==DAY) || (months<=3))
+            snprintf(s, sizeof(s), "%04lli-%02i-%02i", y, m, d);
+        else if(step%12==0)
+            snprintf(s, sizeof(s), "%lli", y);
+        else
+            snprintf(s, sizeof(s), "%04lli-%02i", y, m);
+        drawtick(cr, g, day2unit(n, g->u), lab? s : NULL);
+    }
+}
+
 void drawticks(cairo_t *cr, grid_t *g)
 {
     int lead;
@@ -130,20 +270,14 @@ void drawticks(cairo_t *cr, grid_t *g)
     double tick=lab/sub;
     long long k, k0=ceil(g->t0/tick - EPS), k1=floor((g->t0 + g->n*g->rowt)/tick + EPS);
     char s[32];
-    pos_t p;
-    cairo_text_extents_t te;
+    if((g->u==DAY) || (g->u==MONTH) || ((g->u==YEAR) && (g->rowt<6))) {
+        drawcalticks(cr, g);
+        return;
+    }
     cairo_set_line_width(cr, 1);
     for(k=k0;k<=k1;k++) {
-        p=t2pos(g, k*tick);
-        cairo_move_to(cr, p.x, p.y);
-        cairo_line_to(cr, p.x, p.y + ((k%sub)? 4 : 8));
-        cairo_stroke(cr);
-        if(k%sub==0) {
-            snprintf(s, sizeof(s), "%.10g", k*tick);
-            cairo_text_extents(cr, s, &te);
-            cairo_move_to(cr, p.x - te.width/2. - te.x_bearing, p.y + 10 + FONTSZ);
-            cairo_show_text(cr, s);
-        }
+        snprintf(s, sizeof(s), "%.10g", k*tick);
+        drawtick(cr, g, k*tick, (k%sub)? NULL : s);
     }
 }
 
@@ -294,7 +428,37 @@ int getnum(char **s, double *v)
     return 1;
 }
 
-ev_t *readevs(char *fname, int *nev)
+// read a time: a date or a number. Returns 0 if it's neither, or if there is no such date.
+int gettime(char **s, double *v, int *isdate)
+{
+    int i, m, d;
+    long long y, y2;
+    int m2, d2;
+    char *c;
+    while(isspace((unsigned char)**s))
+        (*s)++;
+    c=*s;
+    for(i=0;i<10;i++) // looks like 2024-03-01?
+        if(((i==4) || (i==7))? (c[i]!='-') : !isdigit((unsigned char)c[i]))
+            break;
+    *isdate=(i==10) && ((c[10]=='\0') || isspace((unsigned char)c[10]));
+    if(!*isdate)
+        return getnum(s, v);
+    y=atoi(c);
+    m=atoi(c+5);
+    d=atoi(c+8);
+    if((m<1) || (m>12) || (d<1) || (d>31))
+        return 0;
+    *v=date2day(y, m, d);
+    day2date(*v, &y2, &m2, &d2);
+    if((y2!=y) || (m2!=m) || (d2!=d)) // e.g. 30 february
+        return 0;
+    *s+=10;
+    return 1;
+}
+
+// if there are any dates, all times come back as day numbers
+ev_t *readevs(char *fname, int *nev, int *dates)
 {
     FILE *fp=fopen(fname, "r");
     if(fp==NULL) {
@@ -303,9 +467,10 @@ ev_t *readevs(char *fname, int *nev)
     }
     char *line=NULL, *s;
     size_t cap=0, len;
-    int n=0, buf=0, lnum=0;
+    int i, n=0, buf=0, lnum=0;
     ev_t *ev=NULL, e;
 
+    *dates=0;
     while(getline(&line, &cap, fp)!=-1) {
         lnum++;
         len=strlen(line);
@@ -314,14 +479,12 @@ ev_t *readevs(char *fname, int *nev)
         for(s=line; isspace((unsigned char)*s); s++);
         if((*s=='\0') || (*s=='#'))
             continue;
-        if(!getnum(&s, &e.s) || !getnum(&s, &e.e)) {
-            fprintf(stderr, "%s line %i: expected \"start end name\", start and end being plain numbers\n", fname, lnum);
+        if(!gettime(&s, &e.s, &e.sd) || !gettime(&s, &e.e, &e.ed)) {
+            fprintf(stderr, "%s line %i: expected \"start end name\", start and end being numbers or dates like 2024-03-01\n", fname, lnum);
             exit(EXIT_FAILURE);
         }
-        if(e.e<e.s) {
-            fprintf(stderr, "%s line %i: the end comes before the start\n", fname, lnum);
-            exit(EXIT_FAILURE);
-        }
+        e.lnum=lnum;
+        *dates|=e.sd || e.ed;
         while(isspace((unsigned char)*s))
             s++;
         e.name=strdup(s);
@@ -341,28 +504,64 @@ ev_t *readevs(char *fname, int *nev)
         fprintf(stderr, "%s: no intervals in there\n", fname);
         exit(EXIT_FAILURE);
     }
+    for(i=0;i<n;i++) {
+        if(*dates) {
+            if((!ev[i].sd && (fabs(ev[i].s)>MAXYEAR)) || (!ev[i].ed && (fabs(ev[i].e)>MAXYEAR))) {
+                fprintf(stderr, "%s line %i: plain numbers are years when there are dates in the file, this one is too big\n", fname, ev[i].lnum);
+                exit(EXIT_FAILURE);
+            }
+            if(!ev[i].sd)
+                ev[i].s=year2day(ev[i].s);
+            if(!ev[i].ed)
+                ev[i].e=year2day(ev[i].e);
+        }
+        if(ev[i].e<ev[i].s) {
+            fprintf(stderr, "%s line %i: the end comes before the start\n", fname, ev[i].lnum);
+            exit(EXIT_FAILURE);
+        }
+    }
     *nev=n;
     return ev;
 }
 
+// the time per row as the user gives it: a number, perhaps followed by d, m or y. Returns 0 if it's no good.
+int getrowt(char *s, double *rowt, unit_t *u)
+{
+    char *end;
+    *rowt=strtod(s, &end);
+    *u=NUMBER;
+    if((end==s) || !isfinite(*rowt) || (*rowt<=0))
+        return 0;
+    if(*end=='\0')
+        return 1;
+    *u=(*end=='d')? DAY : (*end=='m')? MONTH : (*end=='y')? YEAR : NUMBER;
+    return (*u!=NUMBER) && (end[1]=='\0');
+}
+
+// rows needed when counting in unit u. tmin and tmax are day numbers if there are dates.
+double tryrows(double tmin, double tmax, double rowt, unit_t u, double *t0)
+{
+    double align=rowt;
+    if(u==DAY) // start on a monday if it's whole weeks
+        align=(fmod(rowt, 7)==0)? 7 : 1;
+    return fitrows(day2unit(tmin, u), day2unit(tmax, u), rowt, align, t0);
+}
+
 int main (int argc, char *argv[])
 {
-    int i, nev, nlev, lead;
+    int i, nev, nlev, lead, dates;
+    unit_t u=NUMBER;
     double rowt=0, t0, nrows;
-    char *s;
     if((argc<2) || (argc>3)) {
         fprintf(stderr, "Usage: %s file [time per row]\n", argv[0]);
         exit(EXIT_FAILURE);
     }
-    if(argc==3) {
-        s=argv[2];
-        if(!getnum(&s, &rowt) || *s || (rowt<=0)) {
-            fprintf(stderr, "Time per row must be a number above 0\n");
-            exit(EXIT_FAILURE);
-        }
+    if((argc==3) && !getrowt(argv[2], &rowt, &u)) {
+        fprintf(stderr, "Time per row must be a number above 0, or for files with dates, something like 14d, 3m or 2y\n");
+        exit(EXIT_FAILURE);
     }
 
-    ev_t *ev=readevs(argv[1], &nev);
+    ev_t *ev=readevs(argv[1], &nev, &dates);
     double tmin=ev[0].s, tmax=ev[0].e;
     for(i=1;i<nev;i++) {
         tmin=fmin(tmin, ev[i].s);
@@ -370,21 +569,56 @@ int main (int argc, char *argv[])
     }
 
     if(rowt>0) {
-        nrows=fitrows(tmin, tmax, rowt, &t0);
+        if(!dates && (u!=NUMBER)) {
+            fprintf(stderr, "There are no dates in %s, so time per row must be a plain number\n", argv[1]);
+            exit(EXIT_FAILURE);
+        }
+        if(dates) {
+            if((rowt!=floor(rowt)) || (rowt>MAXYEAR)) {
+                fprintf(stderr, "With dates, time per row must be whole days, months or years, e.g. 14d, 3m or 2y\n");
+                exit(EXIT_FAILURE);
+            }
+            if(u==NUMBER)
+                u=YEAR;
+            if((u==MONTH) && (fmod(rowt, 12)==0)) {
+                u=YEAR;
+                rowt/=12;
+            }
+        }
+        nrows=tryrows(tmin, tmax, rowt, u, &t0);
         if(nrows>MAXROWS) {
             fprintf(stderr, "That would take %.0f rows, the most is %i. Use a longer time per row.\n", nrows, MAXROWS);
             exit(EXIT_FAILURE);
         }
-    } else { // go up through the round numbers until it fits
+    } else if(dates) { // weeks, months, then years
+        struct { double rowt; unit_t u; } c[]={ {7, DAY}, {14, DAY}, {1, MONTH}, {3, MONTH}, {6, MONTH}, {1, YEAR} };
+        int nc=sizeof(c)/sizeof(c[0]);
+        for(i=0;i<nc;i++) {
+            rowt=c[i].rowt;
+            u=c[i].u;
+            nrows=tryrows(tmin, tmax, rowt, u, &t0);
+            if(nrows<=HBARNUMS)
+                break;
+        }
+    } else {
         rowt=(tmax>tmin)? roundup((tmax-tmin)/HBARNUMS, &lead) : 1;
-        while((nrows=fitrows(tmin, tmax, rowt, &t0))>HBARNUMS)
+        nrows=tryrows(tmin, tmax, rowt, u, &t0);
+    }
+    if(argc<3)
+        while(nrows>HBARNUMS) { // go up through the round numbers until it fits
             rowt=roundup(rowt*1.5, &lead);
+            nrows=tryrows(tmin, tmax, rowt, u, &t0);
+        }
+    for(i=0;i<nev;i++) {
+        ev[i].s=day2unit(ev[i].s, u);
+        ev[i].e=day2unit(ev[i].e, u);
     }
 
     grid_t g;
     g.n=nrows;
     g.t0=t0;
     g.rowt=rowt;
+    g.u=u;
     g.w=CW-LMAR-RMAR;
     g.x0=LMAR;
 
@@ -408,7 +642,12 @@ int main (int argc, char *argv[])
     cairo_set_source_rgb (cr, 0, 0, 0);
     setfont(cr);
 
-    printf("%i intervals, %i rows of %.10g each, from %.10g to %.10g, %i level%s\n", nev, g.n, rowt, t0, t0+g.n*rowt, nlev, (nlev==1)? "" : "s");
+    char from[48], to[48];
+    timestr(t0, u, from, sizeof(from));
+    timestr(t0+g.n*rowt, u, to, sizeof(to));
+    printf("%i intervals, %i rows of %.10g%s%s each, from %s to %s, %i level%s\n", nev, g.n, rowt,
+            (u==DAY)? " day" : (u==MONTH)? " month" : (u==YEAR)? " year" : "", ((u==NUMBER) || (rowt==1))? "" : "s",
+            from, to, nlev, (nlev==1)? "" : "s");
 
     drawrows(cr, &g);
     drawticks(cr, &g);
