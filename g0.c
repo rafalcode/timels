@@ -83,6 +83,8 @@ int main (int argc, char *argv[])
             if(i<totpoints-2) {
                 dpt[i+1].p.x= dpt[i].p.x;
                 dpt[i+1].p.y= dpt[i].p.y +hbarsz; 
+                // FIXME: semicircle length is M_PI*radi, not radi+M_PI. As is, cd comes up short at every curve
+                // (6 bars: approx 47px counted instead of 139px). grid2vp.c has it right.
                 dpt[i+1].cd= dpt[i].cd + radi+M_PI;
                 dpt[i+1].t=CURVER;
                 sprintf(dpt[i+1].tt, "%s", "CURVER");
@@ -97,6 +99,7 @@ int main (int argc, char *argv[])
             if(i<totpoints-2) {
                 dpt[i+1].p.x= dpt[i].p.x;
                 dpt[i+1].p.y= dpt[i].p.y +hbarsz; 
+                // FIXME: same as for CURVER above, should be M_PI*radi.
                 dpt[i+1].cd= dpt[i].cd + radi+M_PI;
                 dpt[i+1].t=CURVEL;
                 sprintf(dpt[i+1].tt, "%s", "CURVEL");
